@@ -1,0 +1,117 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      since_tag:
+        description: "Previous git tag/ref for changed-files-only diff zip (optional)"
+        required: false
+        default: ""
+
+# The jobs only read the code and upload Actions artifacts; releases are published manually.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint & Tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qt offscreen system libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libgl1 libfontconfig1 libdbus-1-3
+      - name: Install package & dev tools
+        run: pip install -e ".[ui,haptics,dev]"
+      - name: Lint
+        run: ruff check src tests scripts
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest -q
+
+  arch-package:
+    name: Arch Linux Package (makepkg)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/archlinux/archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build & verify Arch package
+        run: |
+          useradd -m builder
+          cp -a "$GITHUB_WORKSPACE" /tmp/build
+          chown -R builder:builder /tmp/build
+          su - builder -c 'cd /tmp/build && PACKAGER="Fl4sh <RainBowFl4sh@users.noreply.github.com>" makepkg -f --nodeps'
+          mkdir -p "$GITHUB_WORKSPACE/arch-out"
+          cp /tmp/build/fbats-*.pkg.tar.zst "$GITHUB_WORKSPACE/arch-out/"
+          pacman -Qip "$GITHUB_WORKSPACE"/arch-out/*.pkg.tar.zst
+          pacman -Qlp "$GITHUB_WORKSPACE"/arch-out/*.pkg.tar.zst
+          pacman -U --noconfirm -dd "$GITHUB_WORKSPACE"/arch-out/*.pkg.tar.zst
+          fbats --version
+      - uses: actions/upload-artifact@v6
+        with:
+          name: arch-package
+          path: arch-out/*.pkg.tar.zst
+
+  package:
+    name: Release Files (Artifacts Only)
+    needs: [test, arch-package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tool
+        run: pip install build
+      - name: Download Arch package
+        uses: actions/download-artifact@v7
+        with:
+          name: arch-package
+          path: dist/release
+      - name: Build source zip, wheel, delta diff zip, checksums, and release notes
+        env:
+          INPUT_SINCE: ${{ inputs.since_tag }}
+        run: |
+          SINCE="$INPUT_SINCE"
+          if [ -z "$SINCE" ]; then
+            SINCE=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          fi
+          EXTRA=()
+          if [ -n "$SINCE" ]; then
+            EXTRA+=(--since "$SINCE")
+          fi
+          python scripts/build_release.py --out dist/release --skip-arch "${EXTRA[@]}"
+          export SINCE
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "scripts")
+          import build_release as br
+
+          out = Path("dist/release")
+          ver = br._read_version()
+          files = sorted(
+              p for p in out.iterdir()
+              if p.is_file() and p.name not in ("SHA256SUMS.txt", "RELEASE_NOTES.md")
+          )
+          since = os.environ.get("SINCE") or None
+          br.write_checksums(out, files)
+          br.write_release_notes(out, ver, files, since_ref=since)
+          PY
+          ls -la dist/release
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-files
+          path: dist/release/*
