@@ -1,0 +1,11 @@
+post_install() {
+  udevadm control --reload-rules 2>/dev/null
+  udevadm trigger --subsystem-match=power_supply 2>/dev/null
+  echo "Enable user services and register in Steam:"
+  echo "  systemctl --user enable --now fbats.service fbats-overlay.service"
+  echo "  fbats add-to-steam"
+}
+
+post_upgrade() {
+  post_install
+}

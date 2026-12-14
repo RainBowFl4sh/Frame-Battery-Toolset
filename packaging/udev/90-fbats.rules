@@ -1,0 +1,10 @@
+# Frame Battery Toolset – write permissions for charge limiting
+#
+# Grants members of the "wheel" group (default user on SteamOS) write access
+# to battery and charger charge-limit attributes (including Qualcomm PM8550B
+# charger nodes whose type is "Unknown") without running the daemon as root.
+ACTION=="add|change", SUBSYSTEM=="power_supply", \
+  RUN+="/bin/sh -c 'cd /sys%p && for f in charge_control_end_threshold charge_control_start_threshold charge_behaviour charging_pause charging_enable charging_enabled input_suspend; do [ -e $$f ] && chgrp wheel $$f && chmod g+w $$f; done; true'"
+
+# Vibration: allow force-feedback access on gamepads/controllers for the active user session.
+SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="1", TAG+="uaccess"

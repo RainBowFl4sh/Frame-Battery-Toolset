@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b2638"/>
+      <stop offset="100%" stop-color="#0c1119"/>
+    </linearGradient>
+    <linearGradient id="bat" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#603ab5"/>
+      <stop offset="55%" stop-color="#44258c"/>
+      <stop offset="100%" stop-color="#2a145c"/>
+    </linearGradient>
+    <linearGradient id="charge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3ad07c"/>
+      <stop offset="100%" stop-color="#69eb9f"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded SteamOS app tile -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)" stroke="#2c3850" stroke-width="6"/>
+
+  <!-- Larger minimalist dark-purple Steam-toned bat filling the tile -->
+  <path fill="url(#bat)" stroke="#8462d6" stroke-opacity="0.38" stroke-width="4" stroke-linejoin="round" d="
+    M 256 106
+    C 240 106, 226 112, 215 121
+    L 190 54
+    L 174 136
+    C 138 122, 96 94, 34 118
+    C 64 168, 76 228, 52 312
+    C 90 290, 126 302, 146 346
+    C 170 320, 196 328, 214 368
+    L 256 458
+    L 298 368
+    C 316 328, 342 320, 366 346
+    C 386 302, 422 290, 460 312
+    C 436 228, 448 168, 478 118
+    C 416 94, 374 122, 338 136
+    L 322 54
+    L 297 121
+    C 286 112, 272 106, 256 106 Z
+  "/>
+
+  <!-- Uniform dark halo using the exact same VR visor path underneath -->
+  <path fill="#101824" stroke="#0c1119" stroke-width="34" stroke-linejoin="round" d="
+    M 162 176
+    H 350
+    C 366 176, 378 188, 378 204
+    V 306
+    C 378 322, 366 334, 350 334
+    H 300
+    C 286 334, 278 313, 256 313
+    C 234 313, 226 334, 212 334
+    H 162
+    C 146 334, 134 322, 134 306
+    V 204
+    C 134 188, 146 176, 162 176 Z
+  "/>
+
+  <!-- Proportionally larger minimalist VR goggles visor -->
+  <path fill="#101824" stroke="#f2f6fa" stroke-width="14" stroke-linejoin="round" d="
+    M 162 176
+    H 350
+    C 366 176, 378 188, 378 204
+    V 306
+    C 378 322, 366 334, 350 334
+    H 300
+    C 286 334, 278 313, 256 313
+    C 234 313, 226 334, 212 334
+    H 162
+    C 146 334, 134 322, 134 306
+    V 204
+    C 134 188, 146 176, 162 176 Z
+  "/>
+
+  <!-- Chunky 2:1 battery centered with symmetrical clearance to visor & nose bridge -->
+  <rect x="173" y="211" width="148" height="68" rx="12" fill="none" stroke="#f2f6fa" stroke-width="10"/>
+  <rect x="328" y="229" width="16" height="32" rx="5" fill="#f2f6fa"/>
+  <!-- 80% green charge fill with uniform 9 px inner padding -->
+  <rect x="187" y="225" width="96" height="40" rx="6.5" fill="url(#charge)"/>
+</svg>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Frame Battery Toolset
+GenericName=Battery Monitor
+Comment=Battery health, charge limiting, and charging statistics
+Exec=fbats
+Icon=fbats
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=Battery;Charge;Health;Steam;Frame;FBaTs;

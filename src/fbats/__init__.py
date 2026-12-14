@@ -1,0 +1,10 @@
+"""Frame Battery Toolset – battery monitoring, charge limiting, and statistics."""
+
+__version__ = "1.0a"
+__app_name__ = "Frame Battery Toolset"
+__short_name__ = "FBaTs"
+__repo__ = "RainBowFl4sh/Frame-Battery-Toolset"
+__author__ = "Fl4sh"
+__github_user__ = "RainBowFl4sh"
+__github_id__ = "66131975"
+__donate_url__ = "https://www.paypal.com/donate/?hosted_button_id=TNTR6BR72JZ6E"
