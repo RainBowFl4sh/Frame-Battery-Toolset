@@ -104,7 +104,7 @@ jobs:
           ver = br._read_version()
           files = sorted(
               p for p in out.iterdir()
-              if p.is_file() and p.name not in ("SHA256SUMS.txt", "RELEASE_NOTES.md")
+              if p.is_file() and (p.name.endswith(".pkg.tar.zst") or p.name.endswith(".whl"))
           )
           since = os.environ.get("SINCE") or None
           br.write_checksums(out, files)
