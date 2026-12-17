@@ -34,31 +34,34 @@ _FREQ_SECONDS = {
 # Fallback changelog text if CHANGELOG.md cannot be located on disk
 _EMBEDDED_CHANGELOG = """# Changelog
 
+## 1.0.1a
+
+### Fixed
+- **Battery health showed ~90 % on new Steam Frame headsets** (*Overview* tab): capacity estimation now uses
+  the unscaled kernel fuel-gauge percentage (`raw_percent`) against `charge_full_design_mah`, while the UI,
+  charge limit, alerts and charts keep displaying SteamOS's exact percentage
+- **Charging in sleep / standby** (*Overview* and *Statistics* tabs): bridges sleep gaps using the hardware
+  Coulomb counter (`charge_now_mah`), splits sessions on sleep unplug/replug and filters capacity outliers
+- **Charge limit, daemon and overlay after waking from sleep**: detects suspend/resume via `CLOCK_BOOTTIME`,
+  re-verifies `pm8550b-charger/charging_pause` in sysfs, refreshes the VR overlay and avoids false
+  "Daemon not running!" messages right after resume
+- **Session dropdown in VR overlay** (*Statistics* tab): fixed `QComboBox` popups shifting left over the
+  `1h-24h` buttons in offscreen mode and disabled the selector cleanly when no sessions exist yet
+
 ## 1.0a
 
 ### New
-- **Battery health & wear estimation (AccuBattery-style)**: integrates charge current over time (Coulomb counting)
-  during each charge session to estimate remaining battery capacity, health percentage, charge cycles, and
-  SoC-weighted wear cycles
-- **Automatic charge limit (default 80%, toggleable)**: stops charging at a configurable limit (50–100%) with
-  hysteresis via `charge_control_end_threshold`, `charge_behaviour`, `input_suspend`, or `charging_enabled`
-- **Charge-complete & low-battery alerts (both toggleable)**: notifies you to unplug at 80% (configurable) and
-  warns early at 20% (configurable)
-- **Background service & startup controls (enabled by default)**: toggle automatic startup with Steam Frame and
-  pause/resume background monitoring directly from the Settings tab
-- **Individually switchable notification channels (all enabled by default)**: freely combine **Headset audio**
-  (PipeWire / PulseAudio with volume slider), **Push notification** (D-Bus / `notify-send`), and **Controller
-  vibration** (`evdev` force-feedback with strength slider), each with a built-in Test button
-- **Statistics tab & charging graph**: live and historical charge curves showing battery level (%) and charging
-  power (W), automatic slowdown detection, per-range durations (0–50%, 50–80%, 80–100%), 24-hour timeline, and
-  full session history
-- **About tab & update checker**: author profile card, GitHub/Releases/Issues/Donation links, automatic and manual
-  GitHub update checks with release-feed fallback, and built-in changelog viewer
-- **Steam integration, custom FBaTs icon & one-command uninstall**: installs a clean minimalist Frame + Bat +
-  Battery app icon, automatically registers FBaTs in Steam during installation, and supports clean uninstallation
-  from any directory via `fbats uninstall`
-- **SteamOS & Arch packaging**: user-space installer (`install.sh`) for read-only SteamOS root filesystems, Arch
-  `PKGBUILD`, `systemd --user` service, `udev` rules, and desktop launcher
+- **Battery health and wear estimation** (*Overview* tab): Coulomb counting for capacity, health, charge cycles
+  and SoC-weighted wear cycles
+- **Automatic charge limit** (*Settings* tab): stops charging at 80 % (configurable 50-100 %) via PM8550B
+  `charging_pause` and standard Linux charge-control interfaces
+- **Charge-complete and low-battery alerts** (*Settings* tab): configurable unplug and low-battery alerts
+- **Notification channels** (*Settings* tab): headset sound, SteamVR HUD push (`vrcmd --notify`) and dual
+  controller vibration via OpenVR
+- **Statistics and charging graph** (*Statistics* tab): `1h-24h` rolling presets, slowdown marker and session
+  history
+- **SteamVR taskbar panel and background service** (*Settings* tab): zero-flicker Vulkan 1.1 dashboard overlay
+- **About tab and update check** (*About* tab): links, changelog viewer and GitHub updater
 """
 
 

@@ -38,6 +38,7 @@ class BatteryReading:
     charge_full_mah: float | None = None
     charge_full_design_mah: float | None = None
     cycle_count: int | None = None
+    raw_percent: float | None = None  # unscaled kernel fuel-gauge % (before SteamVR UI rescaling)
 
     @property
     def charging(self) -> bool:
@@ -132,6 +133,7 @@ class SysfsBattery:
 
         if percent is None and charge_now and charge_full:
             percent = round(100 * charge_now / charge_full)
+        raw_percent = float(percent) if percent is not None else None
 
         # On Steam Frame in VR Mode, prefer SteamVR's reported HMD battery percentage
         # when available so the UI matches SteamOS's calibrated HUD indicator.
@@ -180,6 +182,7 @@ class SysfsBattery:
             charge_full_mah=charge_full / 1000.0 if charge_full is not None else None,
             charge_full_design_mah=charge_design / 1000.0 if charge_design is not None else None,
             cycle_count=_read_int(p / "cycle_count"),
+            raw_percent=raw_percent,
         )
 
 

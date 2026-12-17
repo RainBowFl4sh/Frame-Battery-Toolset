@@ -6,7 +6,7 @@
 
 Battery health monitoring, automatic charge limiting, multi-channel notifications, and charging statistics for the **Steam Frame** (Linux / Arch-based SteamOS / ARM64 / Snapdragon 8 Gen 3) – inspired by **AccuBattery**.
 
-**Current version:** `1.0a` · [Changelog](CHANGELOG.md) · [Support this tool](https://www.paypal.com/donate/?hosted_button_id=TNTR6BR72JZ6E)
+**Current version:** `1.0.1a` · [Changelog](CHANGELOG.md) · [Support this tool](https://www.paypal.com/donate/?hosted_button_id=TNTR6BR72JZ6E)
 
 ## Features
 
@@ -51,15 +51,15 @@ Battery health monitoring, automatic charge limiting, multi-channel notification
 ```bash
 git clone https://github.com/RainBowFl4sh/Frame-Battery-Toolset.git
 cd Frame-Battery-Toolset
-./install.sh
+bash install.sh
 ```
 
-Or from the release source archive (`fbats-1.0a-src.zip`):
+Or from the release `Source code (zip)` archive:
 
 ```bash
-unzip fbats-1.0a-src.zip
-cd fbats-1.0a
-./install.sh
+unzip Frame-Battery-Toolset-1.0.1a.zip
+cd Frame-Battery-Toolset-1.0.1a
+bash install.sh
 ```
 
 What `install.sh` does automatically:
@@ -74,7 +74,7 @@ What `install.sh` does automatically:
 On standard Arch Linux (or SteamOS with an unlocked root filesystem):
 
 ```bash
-sudo pacman -U fbats-1.0a-1-any.pkg.tar.zst
+sudo pacman -U fbats-1.0.1a-1-any.pkg.tar.zst
 systemctl --user enable --now fbats.service fbats-overlay.service
 fbats add-to-steam
 ```

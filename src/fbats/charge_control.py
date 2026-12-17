@@ -35,6 +35,9 @@ class ChargeController:
     def release(self) -> None:
         """Remove charge limit (allow normal charging up to 100%)."""
 
+    def sync_after_resume(self) -> None:
+        """Invalidate cached hardware state after system suspend/resume."""
+
 
 def _writable(path: Path) -> bool:
     import os
@@ -90,7 +93,45 @@ class SysfsChargeController(ChargeController):
                 "Charge limiting attribute found (%s), but not writable – install/update the udev rule (see README).",
                 unwritable[0],
             )
+        hw_state = self._read_inhibit_state()
+        if hw_state is not None:
+            self.inhibited = hw_state
         log.info("Charge control method: %s (%s)", self.method, self.control_path.name)
+
+    def _read(self, attr: str) -> str | None:
+        try:
+            return (self.control_path / attr).read_text().strip()
+        except OSError:
+            return None
+
+    def _read_inhibit_state(self) -> bool | None:
+        if self.method == "behaviour":
+            val = self._read("charge_behaviour")
+            return ("[inhibit-charge]" in val or val == "inhibit-charge") if val is not None else None
+        if self.method == "charging_pause":
+            val = self._read("charging_pause")
+            return (val == "1") if val is not None else None
+        if self.method == "input_suspend":
+            val = self._read("input_suspend")
+            return (val == "1") if val is not None else None
+        if self.method == "charging_enable":
+            val = self._read("charging_enable")
+            return (val == "0") if val is not None else None
+        if self.method == "charging_enabled":
+            val = self._read("charging_enabled")
+            return (val == "0") if val is not None else None
+        return None
+
+    def sync_after_resume(self) -> None:
+        self._last_threshold = None
+        hw_state = self._read_inhibit_state()
+        if hw_state is not None and hw_state != self.inhibited:
+            log.info(
+                "Hardware charge state changed during sleep (was inhibited=%s, now %s)",
+                self.inhibited,
+                hw_state,
+            )
+            self.inhibited = hw_state
 
     def _write(self, attr: str, value: str) -> bool:
         try:
@@ -102,7 +143,13 @@ class SysfsChargeController(ChargeController):
 
     def _set_inhibit(self, inhibit: bool) -> None:
         if inhibit == self.inhibited:
-            return
+            # Verify hardware hasn't reset our charge pause (e.g. after suspend/resume or USB renegotiation)
+            if not inhibit:
+                return
+            hw_state = self._read_inhibit_state()
+            if hw_state is None or hw_state == inhibit:
+                return
+            log.info("Hardware charge inhibit reset externally; re-applying")
         ok = False
         if self.method == "behaviour":
             ok = self._write("charge_behaviour", "inhibit-charge" if inhibit else "auto")
@@ -145,6 +192,9 @@ class SysfsChargeController(ChargeController):
             self._set_inhibit(True)
         elif percent <= limit - hysteresis:
             self._set_inhibit(False)
+        elif self.inhibited:
+            # Inside hysteresis band while inhibited: verify PMIC didn't reset charging_pause
+            self._set_inhibit(True)
         return self.inhibited
 
     def release(self) -> None:

@@ -357,6 +357,7 @@ def write_release_notes(
     files: list[Path],
     since_ref: str | None = None,
     root: Path = ROOT,
+    title: str | None = None,
 ) -> Path:
     repo = _read_repo(root)
     changelog_md = (root / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -365,20 +366,21 @@ def write_release_notes(
         (f.name for f in files if f.name.endswith(".pkg.tar.zst")),
         f"fbats-{version}-1-any.pkg.tar.zst",
     )
-    src_zip = next((f.name for f in files if f.name.endswith("-src.zip")), f"fbats-{version}-src.zip")
     wheel = next((f.name for f in files if f.name.endswith(".whl")), f"fbats-{version}-py3-none-any.whl")
-    diff_zip = next((f.name for f in files if "-diff-from-" in f.name), None)
 
     dl_lines = [
-        f"- `{src_zip}` - SteamOS / Steam Frame source archive (extract and run `./install.sh`)",
         f"- `{arch_pkg}` - Arch Linux package (`sudo pacman -U {arch_pkg}`)",
         f"- `{wheel}` - Python wheel (used by the built-in updater)",
+        "- `SHA256SUMS.txt` - checksums of the release packages",
+        "- `Source code (zip)` below - SteamOS / Steam Frame source archive (extract and run `bash install.sh`)",
     ]
-    if diff_zip:
-        dl_lines.append(f"- `{diff_zip}` - changed files only since `{since_ref}`")
-    dl_lines.append("- `SHA256SUMS.txt` - checksums of all files")
 
-    heading = f"## {version} Initial alpha release for Steam Frame" if not since_ref else f"## {version}"
+    if title:
+        heading = f"## {version} {title}"
+    elif not since_ref:
+        heading = f"## {version} Initial alpha release for Steam Frame"
+    else:
+        heading = f"## {version}"
     alpha_note = (
         "\n> **Alpha release.** Tested on Steam Frame (SteamOS ARM64). "
         "Bug reports and feedback are welcome as GitHub issues.\n"
@@ -409,11 +411,13 @@ def write_release_notes(
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
-        description="Build release archives, Arch package, wheel, checksums, and release notes."
+        description="Build release packages, optional repo diff zip, checksums, and release notes."
     )
     p.add_argument("--version", default=None, help="Release version (default: read from __init__.py)")
+    p.add_argument("--title", default=None, help="Optional short summary after '## <version>' in RELEASE_NOTES.md")
     p.add_argument("--since", default=None, help="Previous git tag/commit to generate a changed-files-only diff zip")
     p.add_argument("--out", default=None, help="Output directory (default: dist/release-<version>)")
+    p.add_argument("--with-src", action="store_true", help="Also build a standalone source zip (not checksummed)")
     p.add_argument("--skip-wheel", action="store_true", help="Skip building the Python wheel")
     p.add_argument("--skip-arch", action="store_true", help="Skip building the Arch package")
     args = p.parse_args(argv)
@@ -422,22 +426,24 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out) if args.out else (ROOT / "dist" / f"release-{version}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    artifacts: list[Path] = []
-    artifacts.append(build_source_zip(out_dir, version))
+    release_assets: list[Path] = []
+    extra_archives: list[Path] = []
+    if args.with_src:
+        extra_archives.append(build_source_zip(out_dir, version))
     if args.since:
-        artifacts.append(build_diff_zip(out_dir, version, args.since))
+        extra_archives.append(build_diff_zip(out_dir, version, args.since))
     if not args.skip_wheel:
-        artifacts.append(build_wheel(out_dir))
+        release_assets.append(build_wheel(out_dir))
     arch_method = "skipped"
     if not args.skip_arch:
         pkg, arch_method = build_arch_package(out_dir, version)
-        artifacts.append(pkg)
+        release_assets.append(pkg)
 
-    sums = write_checksums(out_dir, artifacts)
-    notes = write_release_notes(out_dir, version, artifacts, since_ref=args.since)
+    sums = write_checksums(out_dir, release_assets)
+    notes = write_release_notes(out_dir, version, release_assets, since_ref=args.since, title=args.title)
 
     print(f"Release {version} built in {out_dir} (Arch builder: {arch_method}):")
-    for f in [*artifacts, sums, notes]:
+    for f in [*release_assets, *extra_archives, sums, notes]:
         print(f"  - {f.name} ({f.stat().st_size:,} bytes)")
     return 0
 

@@ -26,7 +26,10 @@ from .battery import BatteryReading
 from .storage import Session, Storage
 
 MIN_DELTA_PERCENT = 15.0
-MAX_GAP_S = 300.0  # skip large gaps (e.g. suspend/sleep) when integrating
+MAX_GAP_S = 300.0  # gaps longer than 5 min indicate suspend/sleep or daemon downtime
+SESSION_SPLIT_DROP_PCT = 5.0  # split session if battery dropped significantly during a gap
+MIN_HEALTH_RATIO = 0.35
+MAX_HEALTH_RATIO = 1.50
 
 
 def wear_factor(percent: float) -> float:
@@ -52,8 +55,16 @@ def estimated_wear_for_range(start: float, end: float, capacity_mah: float, step
     return total
 
 
+def _is_plausible_capacity(est_mah: float | None, design_mah: float | None) -> bool:
+    if est_mah is None or est_mah <= 0:
+        return False
+    if design_mah and design_mah > 0:
+        return design_mah * MIN_HEALTH_RATIO <= est_mah <= design_mah * MAX_HEALTH_RATIO
+    return True
+
+
 class SessionTracker:
-    """Detects charging sessions and integrates charged mAh."""
+    """Detects charging sessions and integrates charged mAh (sleep/suspend safe)."""
 
     def __init__(self, storage: Storage):
         self.storage = storage
@@ -62,6 +73,7 @@ class SessionTracker:
         self._charged = self.session.charged_mah if self.session else 0.0
         self._wear = self.session.wear_mah if self.session else 0.0
         self._max_power = (self.session.max_power_w or 0.0) if self.session else 0.0
+        self._design_mah: float | None = None
         if self.session:
             cur_pct = (
                 self.session.end_percent if self.session.end_percent is not None else self.session.start_percent
@@ -78,6 +90,31 @@ class SessionTracker:
     def session_id(self) -> int | None:
         return self.session.id if self.session else None
 
+    @staticmethod
+    def _health_pct(r: BatteryReading) -> float:
+        """Percentage on the same 0-100% scale as ``charge_full_design_mah``.
+
+        On Steam Frame, Valve caps charging at 8.80 V (~90.6% of raw cell capacity)
+        and rescales the SteamOS UI percentage so 100% UI equals ~90.6% raw cell.
+        Using raw fuel-gauge ``capacity`` as the denominator avoids an artificial
+        ~9% battery health drop on brand-new headsets.
+        """
+        return r.raw_percent if r.raw_percent is not None else r.percent
+
+    def _start_new_session(self, r: BatteryReading) -> None:
+        sid = self.storage.start_session(r.timestamp, r.percent)
+        self.session = self.storage.get_session(sid)
+        self._charged = self._wear = self._max_power = 0.0
+        self._gained_pct = 0.0
+        hp = self._health_pct(r)
+        self._seg_start_pct = hp
+        self._seg_peak_pct = hp
+
+    def _bank_and_reset_segment(self, pct: float) -> None:
+        self._gained_pct += max(0.0, self._seg_peak_pct - self._seg_start_pct)
+        self._seg_start_pct = pct
+        self._seg_peak_pct = pct
+
     def _track_percent(self, pct: float) -> None:
         if pct > self._seg_peak_pct:
             self._seg_peak_pct = pct
@@ -86,36 +123,66 @@ class SessionTracker:
             self._seg_peak_pct = pct
         elif pct <= self._seg_peak_pct - 2.0:
             # Noticeable drop while plugged in (e.g. charge-limit hysteresis) -> bank previous gain
-            self._gained_pct += self._seg_peak_pct - self._seg_start_pct
-            self._seg_start_pct = pct
-            self._seg_peak_pct = pct
+            self._bank_and_reset_segment(pct)
 
     def _total_gained_percent(self) -> float:
         return self._gained_pct + max(0.0, self._seg_peak_pct - self._seg_start_pct)
 
     def update(self, r: BatteryReading, limited: bool = False) -> None:
+        if r.charge_full_design_mah:
+            self._design_mah = r.charge_full_design_mah
+
+        last = self._last
+        dt = (r.timestamp - last.timestamp) if last is not None else 0.0
+
+        # If a long sleep gap occurred and the battery dropped significantly before waking plugged in,
+        # the headset was unplugged/discharged while asleep -> close the old session cleanly first.
+        if (
+            r.plugged
+            and self.session is not None
+            and last is not None
+            and dt > MAX_GAP_S
+            and r.percent <= last.percent - SESSION_SPLIT_DROP_PCT
+        ):
+            self._finish(last)
+            self._start_new_session(r)
+            last = None
+            dt = 0.0
+
         if r.plugged and self.session is None:
-            sid = self.storage.start_session(r.timestamp, r.percent)
-            self.session = self.storage.get_session(sid)
-            self._charged = self._wear = self._max_power = 0.0
-            self._gained_pct = 0.0
-            self._seg_start_pct = r.percent
-            self._seg_peak_pct = r.percent
+            self._start_new_session(r)
         elif not r.plugged and self.session is not None:
-            self._finish(r)
+            # If unplugged during a long sleep gap, end the session at the last plugged sample
+            end_reading = last if (last is not None and dt > MAX_GAP_S) else r
+            self._finish(end_reading)
             self._last = r
             return
 
         if self.session is not None:
-            self._track_percent(r.percent)
-            last = self._last
-            if last and r.current_ma and r.current_ma > 0:
-                dt = r.timestamp - last.timestamp
-                if 0 < dt <= MAX_GAP_S:
+            hp = self._health_pct(r)
+            if last is not None and dt > MAX_GAP_S:
+                # System was suspended/asleep while plugged in.
+                # Prefer hardware fuel-gauge Coulomb counter delta (keeps counting during sleep);
+                # otherwise do not attribute unmeasured sleep % gain to 0 mAh.
+                if (
+                    last.charge_now_mah is not None
+                    and r.charge_now_mah is not None
+                    and r.charge_now_mah > last.charge_now_mah
+                ):
+                    delta_mah = r.charge_now_mah - last.charge_now_mah
+                    self._charged += delta_mah
+                    self._wear += delta_mah * wear_factor((last.percent + r.percent) / 2)
+                    self._track_percent(hp)
+                else:
+                    self._bank_and_reset_segment(hp)
+            else:
+                self._track_percent(hp)
+                if last and r.current_ma and r.current_ma > 0 and 0 < dt <= MAX_GAP_S:
                     prev_current = last.current_ma if (last.current_ma or 0) > 0 else r.current_ma
                     mah = (prev_current + r.current_ma) / 2 * dt / 3600.0
                     self._charged += mah
                     self._wear += mah * wear_factor((last.percent + r.percent) / 2)
+
             if r.power_w and r.power_w > self._max_power:
                 self._max_power = r.power_w
             values = dict(
@@ -134,7 +201,10 @@ class SessionTracker:
         if s:
             delta = self._total_gained_percent()
             if delta >= MIN_DELTA_PERCENT and s.charged_mah > 0:
-                est = s.charged_mah / (delta / 100.0)
+                candidate = s.charged_mah / (delta / 100.0)
+                design = r.charge_full_design_mah or self._design_mah
+                if _is_plausible_capacity(candidate, design):
+                    est = candidate
         self.storage.update_session(self.session.id, end_ts=r.timestamp, est_capacity_mah=est)
         self.session = None
 
@@ -152,7 +222,10 @@ class HealthSummary:
 
 
 def summarize(storage: Storage, design_mah: float | None, kernel_health: float | None = None) -> HealthSummary:
-    sessions = [s for s in storage.sessions(limit=200) if s.est_capacity_mah]
+    sessions = [
+        s for s in storage.sessions(limit=200)
+        if _is_plausible_capacity(s.est_capacity_mah, design_mah)
+    ]
     estimated = None
     if sessions:
         # Most recent first; weight = Δ% * exponential decay

@@ -73,7 +73,7 @@ def test_source_zip_and_release_notes_and_checksums(tmp_path):
     assert "## 1.0a" in nt
     assert "### Downloads" in nt
     assert "Battery health and wear estimation" in nt
-    assert src_zip.name in nt
+    assert "Source code (zip)" in nt
 
 
 def test_python_fallback_arch_package_structure(tmp_path):

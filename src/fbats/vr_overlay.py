@@ -607,12 +607,41 @@ class QtOverlayHost:
 
         if dirty:
             self.app.processEvents()
+            self._align_popup()
         return dirty
+
+    def _align_popup(self) -> None:
+        """Keep QComboBox popups aligned inside our 1280x860 panel.
+
+        Qt's ``offscreen`` platform plugin reports a fixed 800x800 screen, which causes
+        ``QComboBox::showPopup()`` on the right half of the panel to clamp horizontally
+        to the left. Re-anchor the popup directly under its combo box within panel bounds.
+        """
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QComboBox
+
+        popup = self.app.activePopupWidget()
+        if popup is None or not popup.isVisible():
+            return
+        cb = popup.parentWidget()
+        if not isinstance(cb, QComboBox):
+            return
+        win_origin = self.win.mapToGlobal(QPoint(0, 0))
+        below = cb.mapToGlobal(QPoint(0, cb.height()))
+        y = below.y()
+        if y + popup.height() > win_origin.y() + PANEL_HEIGHT:
+            y = max(win_origin.y(), cb.mapToGlobal(QPoint(0, 0)).y() - popup.height())
+        max_x = win_origin.x() + PANEL_WIDTH - popup.width()
+        x = max(win_origin.x(), min(below.x(), max_x))
+        if popup.pos() != QPoint(x, y):
+            popup.move(x, y)
+            self.app.processEvents()
 
     def _grab_pixmap(self):
         from PySide6.QtGui import QPainter
 
         self.app.processEvents()
+        self._align_popup()
         pm = self.win.grab()
         popup = self.app.activePopupWidget()
         if popup is not None and popup.isVisible():
@@ -729,8 +758,14 @@ def run_overlay(show_on_start: bool = False) -> int:
             show_requested = False
             vr.show_dashboard()
 
+        def _boottime() -> float:
+            if hasattr(time, "CLOCK_BOOTTIME"):
+                return time.clock_gettime(time.CLOCK_BOOTTIME)
+            return time.monotonic()
+
         last_health = time.monotonic()
         last_render = time.monotonic()
+        sleep_offset = _boottime() - time.monotonic()
         animate_until = 0.0
         dirty = False
 
@@ -740,6 +775,20 @@ def run_overlay(show_on_start: bool = False) -> int:
                 break
 
             now = time.monotonic()
+            cur_offset = _boottime() - now
+            if cur_offset - sleep_offset >= 10.0:
+                log.info(
+                    "System resume detected after %.0fs sleep; refreshing SteamVR overlay",
+                    cur_offset - sleep_offset,
+                )
+                vr.ensure_overlay()
+                host.win.refresh()
+                host.submit_frame(vr, force=True)
+                last_health = now
+                last_render = now
+                dirty = False
+            sleep_offset = cur_offset
+
             if show_requested:
                 show_requested = False
                 if vr.ensure_overlay():

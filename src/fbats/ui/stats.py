@@ -125,7 +125,10 @@ class StatsTab(QWidget):
         self._sync_preset_buttons(True)
         self.selector.blockSignals(True)
         self.selector.setCurrentIndex(0)
-        self.selector.setItemText(0, f"Timeline (last {hours}h)")
+        if self.selector.count() > 1:
+            self.selector.setItemText(0, f"Timeline (last {hours}h)")
+        else:
+            self.selector.setItemText(0, f"Timeline (last {hours}h) – no sessions yet")
         self.selector.blockSignals(False)
         self.refresh_chart()
 
@@ -140,11 +143,16 @@ class StatsTab(QWidget):
         sessions = self.storage.sessions(limit=100)
         self.selector.blockSignals(True)
         self.selector.clear()
-        self.selector.addItem(f"Timeline (last {self._active_hours}h)", LAST_24H)
-        for s in sessions:
-            start = datetime.fromtimestamp(s.start_ts).strftime("%Y-%m-%d %H:%M")
-            state = "charging" if s.end_ts is None else f"{s.end_percent:.0f}%"
-            self.selector.addItem(f"Session {start}  ({s.start_percent:.0f}% → {state})", s.id)
+        if sessions:
+            self.selector.addItem(f"Timeline (last {self._active_hours}h)", LAST_24H)
+            for s in sessions:
+                start = datetime.fromtimestamp(s.start_ts).strftime("%Y-%m-%d %H:%M")
+                state = "charging" if s.end_ts is None else f"{s.end_percent:.0f}%"
+                self.selector.addItem(f"Session {start}  ({s.start_percent:.0f}% → {state})", s.id)
+            self.selector.setEnabled(True)
+        else:
+            self.selector.addItem(f"Timeline (last {self._active_hours}h) – no sessions yet", LAST_24H)
+            self.selector.setEnabled(False)
         idx = self.selector.findData(current) if current is not None else -1
         if idx < 0:
             idx = 1 if sessions and sessions[0].end_ts is None else 0

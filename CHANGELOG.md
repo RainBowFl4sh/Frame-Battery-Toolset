@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.1a
+
+### Fixed
+- **Battery health showed ~90 % on new Steam Frame headsets** (*Overview* tab): Valve caps charging at 8.80 V
+  (~90.6 % of the raw cell) and rescales SteamOS's percentage so 100 % in the UI matches ~90.6 % raw cell.
+  Capacity estimation now uses the unscaled kernel fuel-gauge percentage (`raw_percent`) as its denominator
+  against `charge_full_design_mah`, while the UI, charge limit, alerts and charts keep displaying SteamOS's
+  exact percentage
+- **Charging in sleep / standby** (*Overview* and *Statistics* tabs): when the headset sleeps while charging,
+  the hardware Coulomb counter (`charge_now_mah`) now bridges the sleep gap instead of adding 0 mAh against
+  the full percentage gain. Unplugging and replugging during sleep now splits into separate sessions, and
+  implausible capacity outliers from earlier sessions are filtered out automatically
+- **Charge limit, daemon and overlay after waking from sleep**: the daemon and SteamVR overlay now detect
+  suspend/resume via `CLOCK_BOOTTIME` and wake up immediately (re-verifying `pm8550b-charger/charging_pause`
+  in sysfs in case firmware or kernel reset it during sleep, and refreshing the overlay panel). The UI no
+  longer flashes "Daemon not running!" right after resume while the daemon is still alive
+- **Session dropdown in VR overlay** (*Statistics* tab): fixed `QComboBox` dropdown popups shifting to the
+  left over the `1h-24h` buttons due to Qt's offscreen 800x800 screen limit. When no charging sessions have
+  been recorded yet, the session selector is cleanly disabled with a "no sessions yet" hint
+
+### Changed
+- **Release packages**: `SHA256SUMS.txt` now covers only the built release packages (`.pkg.tar.zst` and
+  `.whl`), relying on GitHub's built-in `Source code (zip)` archive; README install commands use `bash install.sh`
+
 ## 1.0a
 
 ### New

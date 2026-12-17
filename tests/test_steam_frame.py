@@ -325,3 +325,222 @@ def test_overlay_instance_lock_and_qt_host_interaction(tmp_path, monkeypatch):
     finally:
         host.cleanup()
 
+
+def test_sleep_charging_uses_hardware_charge_now_delta(tmp_path):
+    from fbats.health import SessionTracker, summarize
+
+    st = Storage(tmp_path / "sleep_hw.db")
+    tr = SessionTracker(st)
+    t0 = 1_700_000_000.0
+    # Start charging at 30% (819 mAh of 2730 mAh design)
+    tr.update(BatteryReading(
+        timestamp=t0, percent=30.0, status="Charging", plugged=True,
+        current_ma=2000.0, charge_now_mah=819.0, charge_full_design_mah=2730.0,
+    ))
+    # Headset sleeps for 1 hour while charging to 80% (2184 mAh -> +1365 mAh)
+    tr.update(BatteryReading(
+        timestamp=t0 + 3600.0, percent=80.0, status="Charging", plugged=True,
+        current_ma=1200.0, charge_now_mah=2184.0, charge_full_design_mah=2730.0,
+    ))
+    # Unplug shortly after waking
+    tr.update(BatteryReading(
+        timestamp=t0 + 3620.0, percent=80.0, status="Discharging", plugged=False,
+        current_ma=-400.0, charge_now_mah=2184.0, charge_full_design_mah=2730.0,
+    ))
+
+    summary = summarize(st, design_mah=2730.0)
+    assert summary.sessions_used == 1
+    assert summary.estimated_mah == pytest.approx(2730.0, rel=0.02)
+    assert summary.health_percent == pytest.approx(100.0, rel=0.02)
+    st.close()
+
+
+def test_sleep_charging_without_charge_now_does_not_corrupt_health(tmp_path):
+    from fbats.health import SessionTracker, summarize
+
+    st = Storage(tmp_path / "sleep_no_mah.db")
+    tr = SessionTracker(st)
+    t0 = 1_700_000_000.0
+    tr.update(BatteryReading(
+        timestamp=t0, percent=30.0, status="Charging", plugged=True,
+        current_ma=1800.0, charge_full_design_mah=2730.0,
+    ))
+    # 2 minutes awake -> small ~60 mAh gain
+    tr.update(BatteryReading(
+        timestamp=t0 + 120.0, percent=32.0, status="Charging", plugged=True,
+        current_ma=1800.0, charge_full_design_mah=2730.0,
+    ))
+    # 1 hour sleep gap without charge_now_mah -> wakes at 80%
+    tr.update(BatteryReading(
+        timestamp=t0 + 3720.0, percent=80.0, status="Charging", plugged=True,
+        current_ma=900.0, charge_full_design_mah=2730.0,
+    ))
+    tr.update(BatteryReading(
+        timestamp=t0 + 3740.0, percent=80.0, status="Discharging", plugged=False,
+        current_ma=-400.0, charge_full_design_mah=2730.0,
+    ))
+
+    # Must NOT record a garbage ~120 mAh / 4% health session!
+    summary = summarize(st, design_mah=2730.0)
+    assert summary.sessions_used == 0
+    assert summary.estimated_mah is None
+    st.close()
+
+
+def test_sleep_unplug_and_replug_splits_sessions(tmp_path):
+    from fbats.health import SessionTracker
+
+    st = Storage(tmp_path / "sleep_split.db")
+    tr = SessionTracker(st)
+    t0 = 1_700_000_000.0
+    tr.update(BatteryReading(
+        timestamp=t0, percent=50.0, status="Charging", plugged=True,
+        current_ma=2000.0, charge_now_mah=1365.0, charge_full_design_mah=2730.0,
+    ))
+    tr.update(BatteryReading(
+        timestamp=t0 + 180.0, percent=80.0, status="Charging", plugged=True,
+        current_ma=2000.0, charge_now_mah=2184.0, charge_full_design_mah=2730.0,
+    ))
+    # Long sleep gap; headset was unplugged, used down to 35%, and replugged before waking
+    tr.update(BatteryReading(
+        timestamp=t0 + 7200.0, percent=35.0, status="Charging", plugged=True,
+        current_ma=2000.0, charge_now_mah=955.0, charge_full_design_mah=2730.0,
+    ))
+    sessions = st.sessions(limit=10)
+    assert len(sessions) == 2
+    assert sessions[1].end_ts == t0 + 180.0
+    assert sessions[0].start_ts == t0 + 7200.0
+    assert sessions[0].start_percent == 35.0
+    st.close()
+
+
+def test_summarize_filters_historical_corrupted_outliers(tmp_path):
+    from fbats.health import summarize
+
+    st = Storage(tmp_path / "outliers.db")
+    sid_bad = st.start_session(1000.0, 20.0)
+    st.update_session(sid_bad, end_ts=5000.0, end_percent=80.0, charged_mah=150.0, est_capacity_mah=250.0)
+    sid_ok = st.start_session(6000.0, 20.0)
+    st.update_session(sid_ok, end_ts=9000.0, end_percent=80.0, charged_mah=1600.0, est_capacity_mah=2666.0)
+
+    summary = summarize(st, design_mah=2730.0)
+    assert summary.sessions_used == 1
+    assert summary.estimated_mah == pytest.approx(2666.0)
+    st.close()
+
+
+def test_charge_control_reapplies_charging_pause_after_pmic_sleep_reset(tmp_path):
+    bat_dir = _make_steam_frame_sysfs(tmp_path, pause_attr=True)
+    pause_file = tmp_path / "pm8550b-charger/charging_pause"
+    ctrl = SysfsChargeController(bat_dir)
+
+    # Reach 80% -> pauses charging
+    assert ctrl.apply(80.0, True, 80, 5) is True
+    assert pause_file.read_text() == "1"
+
+    # Simulate PM8550B firmware/kernel resetting charging_pause to 0 during suspend/resume
+    pause_file.write_text("0\n")
+    ctrl.sync_after_resume()
+    assert ctrl.inhibited is False
+    assert ctrl.apply(81.0, True, 80, 5) is True
+    assert pause_file.read_text() == "1"
+
+    # Even without explicit sync_after_resume, external reset inside hysteresis band is detected & re-applied
+    pause_file.write_text("0\n")
+    assert ctrl.apply(78.0, True, 80, 5) is True
+    assert pause_file.read_text() == "1"
+
+
+def test_steam_frame_rescaled_ui_percent_does_not_underreport_health(tmp_path):
+    """SteamOS UI 100% equals ~90.6% of raw max1720x cell (8.80V cap); health must use raw %."""
+    from fbats.health import SessionTracker, summarize
+
+    st = Storage(tmp_path / "sf_health.db")
+    tr = SessionTracker(st)
+    t0 = 1_700_000_000.0
+    # 30% -> 80% UI (+50% UI) corresponds to ~27.2% -> ~72.5% raw (+45.3% raw) on a 2730 mAh pack
+    steps = 10
+    for i in range(steps + 1):
+        frac = i / steps
+        ui_pct = 30.0 + 50.0 * frac
+        raw_pct = ui_pct * 0.906
+        # Total ~1236.7 mAh over 30 minutes (2473.4 mA average)
+        tr.update(BatteryReading(
+            timestamp=t0 + i * 180.0,
+            percent=ui_pct,
+            raw_percent=raw_pct,
+            status="Charging",
+            plugged=True,
+            current_ma=2473.4,
+            charge_full_design_mah=2730.0,
+        ))
+    # Unplug at 80% UI
+    tr.update(BatteryReading(
+        timestamp=t0 + steps * 180.0 + 10.0,
+        percent=80.0,
+        raw_percent=80.0 * 0.906,
+        status="Discharging",
+        plugged=False,
+        current_ma=-400.0,
+        charge_full_design_mah=2730.0,
+    ))
+
+    sessions = st.sessions(limit=5)
+    assert len(sessions) == 1
+    assert sessions[0].start_percent == pytest.approx(30.0)
+    assert sessions[0].end_percent == pytest.approx(80.0)
+
+    summary = summarize(st, design_mah=2730.0)
+    assert summary.sessions_used == 1
+    assert summary.estimated_mah == pytest.approx(2730.0, rel=0.02)
+    assert summary.health_percent == pytest.approx(100.0, rel=0.02)
+    st.close()
+
+
+def test_stats_empty_dropdown_and_vr_popup_alignment(tmp_path, monkeypatch):
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("FBATS_SIMULATE", "1")
+    from fbats.vr_overlay import QtOverlayHost
+
+    host = QtOverlayHost(auto_start_about=False)
+    empty_st = Storage(tmp_path / "empty_stats.db")
+    try:
+        host.win.stats.storage = empty_st
+        host.win.stats.refresh_sessions()
+        host.win.tabs.setCurrentWidget(host.win.stats)
+        host.app.processEvents()
+
+        # With 0 sessions, dropdown is disabled with clear placeholder while 1h-24h presets still work
+        assert not host.win.stats.selector.isEnabled()
+        assert "no sessions yet" in host.win.stats.selector.currentText()
+        host.win.stats.select_time_range(3)
+        assert "3h" in host.win.stats.selector.currentText()
+
+        # Once a session exists, dropdown enables and aligns directly under the combo box in offscreen mode
+        now = time.time()
+        sid = empty_st.start_session(now - 1800, 40.0)
+        empty_st.update_session(sid, end_ts=now - 600, end_percent=80.0, charged_mah=1100.0)
+        host.win.stats.refresh_sessions()
+        assert host.win.stats.selector.isEnabled()
+
+        combo = host.win.stats.selector
+        cp = combo.mapTo(host.win, combo.rect().center())
+        host.handle_pointer_events([
+            ("move", float(cp.x()), float(cp.y())),
+            ("down", float(cp.x()), float(cp.y())),
+            ("up", float(cp.x()), float(cp.y())),
+        ])
+        popup = host.app.activePopupWidget()
+        assert popup is not None and popup.isVisible()
+        cb_pos = host.win.mapFromGlobal(combo.mapToGlobal(combo.rect().bottomLeft()))
+        pop_pos = host.win.mapFromGlobal(popup.mapToGlobal(popup.rect().topLeft()))
+        assert abs(pop_pos.x() - cb_pos.x()) <= 2
+        assert abs(pop_pos.y() - cb_pos.y()) <= 2
+        popup.close()
+    finally:
+        host.cleanup()
+        empty_st.close()
+
+
+
+

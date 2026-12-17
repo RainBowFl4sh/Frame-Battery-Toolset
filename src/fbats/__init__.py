@@ -1,6 +1,6 @@
 """Frame Battery Toolset – battery monitoring, charge limiting, and statistics."""
 
-__version__ = "1.0a"
+__version__ = "1.0.1a"
 __app_name__ = "Frame Battery Toolset"
 __short_name__ = "FBaTs"
 __repo__ = "RainBowFl4sh/Frame-Battery-Toolset"

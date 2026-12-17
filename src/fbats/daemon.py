@@ -142,11 +142,24 @@ class Daemon:
     def stop(self, *_):
         self._stop.set()
 
+    def _boottime(self) -> float:
+        if hasattr(time, "CLOCK_BOOTTIME"):
+            return time.clock_gettime(time.CLOCK_BOOTTIME)
+        return time.monotonic()
+
+    def _check_resume(self, last_sleep_offset: float) -> float:
+        offset = self._boottime() - time.monotonic()
+        slept_s = offset - last_sleep_offset
+        if slept_s >= 10.0:
+            log.info("System resume detected after %.0fs sleep; syncing charge controller", slept_s)
+            self.controller.sync_after_resume()
+        return offset
+
     def _wait_responsive(self, total_s: float) -> None:
-        """Sleep up to ``total_s`` seconds, waking immediately on config changes."""
-        deadline = time.monotonic() + max(1.0, total_s)
+        """Sleep up to ``total_s`` seconds (including suspend time), waking immediately on config changes or resume."""
+        deadline = self._boottime() + max(1.0, total_s)
         while not self._stop.is_set():
-            remaining = deadline - time.monotonic()
+            remaining = deadline - self._boottime()
             if remaining <= 0:
                 return
             if self._stop.wait(min(2.0, remaining)):
@@ -159,8 +172,10 @@ class Daemon:
         signal.signal(signal.SIGINT, self.stop)
         log.info("Battery: %s | Charge control: %s", self.battery.name, self.controller.method)
         last_prune = 0.0
+        sleep_offset = self._boottime() - time.monotonic()
         try:
             while not self._stop.is_set():
+                sleep_offset = self._check_resume(sleep_offset)
                 plugged = True
                 try:
                     plugged = self.step().plugged

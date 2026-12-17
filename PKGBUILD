@@ -1,6 +1,6 @@
 # Maintainer: RainBowFl4sh
 pkgname=fbats
-pkgver=1.0a
+pkgver=1.0.1a
 pkgrel=1
 pkgdesc="Battery monitor, 80% charge limiter, alerts, and charging statistics for the Steam Frame"
 arch=('any')

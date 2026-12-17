@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon
@@ -368,18 +369,35 @@ class MainWindow(QMainWindow):
         self.timer.start(5000)
         self.refresh()
 
+    @staticmethod
+    def _pid_alive(pid: object) -> bool:
+        if not isinstance(pid, int) or pid <= 0:
+            return False
+        try:
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+            return b"fbats" in cmdline
+        except OSError:
+            return False
+
     def _daemon_status(self) -> dict | None:
         try:
             st = json.loads((config.data_dir() / "status.json").read_text())
         except (OSError, ValueError):
             return None
         max_age = max(60, self.settings.sample_interval_s * 4)
-        return st if time.time() - st.get("updated", 0) < max_age else None
+        if time.time() - st.get("updated", 0) < max_age:
+            return st
+        # Right after waking from sleep, status.json may briefly carry the pre-sleep timestamp
+        # while fbats.service is still alive and completing its first post-resume cycle.
+        if self._pid_alive(st.get("pid")):
+            st["_stale_reading"] = True
+            return st
+        return None
 
     def refresh(self) -> None:
         daemon = self._daemon_status()
         reading = None
-        if daemon:
+        if daemon and not daemon.get("_stale_reading"):
             reading = BatteryReading(**daemon["reading"])
         elif self.battery is not None:
             reading = self.battery.read()

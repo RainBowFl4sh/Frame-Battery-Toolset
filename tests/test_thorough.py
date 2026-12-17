@@ -331,10 +331,12 @@ def test_cli_status_and_missing_battery(sysfs, capsys):
     assert cli.main(["status"]) == 1
     assert "Error" in capsys.readouterr().err
 
-    # Simulation -> valid JSON with version 1.0a
+    # Simulation -> valid JSON with current version
+    from fbats import __version__
+
     assert cli.main(["--simulate", "status"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["version"] == "1.0a"
+    assert data["version"] == __version__
     assert data["battery"] == "simulated"
     assert data["settings"]["charge_limit_percent"] == 80
 
